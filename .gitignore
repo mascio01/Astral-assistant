@@ -207,3 +207,11 @@ upload_giove_drive.py
 
 # Progetti scratch (non versionati)
 scratch/
+
+# Dati personali / diagnostica locale: mai versionati (rimossi dal repo, restano su disco)
+PEER_RULES.md
+REMINDER_guard.json
+checkpoint_ssm4.md
+ASTRAL_PROBE_C.txt
+probe_c.py
+reminders/
