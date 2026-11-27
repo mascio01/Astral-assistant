@@ -168,6 +168,10 @@ stick_inventory.txt
 
 # Android platform-tools: binari di terze parti (~17 MB), da scaricare a parte
 tools/platform-tools/
+tools/adb/
+
+# Snapshot dei dati runtime creati durante i fix (executions.jsonl, memory_meta.db)
+backup_fix_*/
 
 # Cache locale dei modelli OpenRouter (rigenerata a runtime)
 .or_live_models.json

@@ -1226,6 +1226,16 @@ def run_repl():
             _notify_turn_done(messages, time.time() - _turn_t0)
             _busy = False
 
+        except EOFError:
+            # [FIX EOF-NOTIFY] stdin chiuso o non interattivo (processo headless,
+            # pipe del padre terminata): NON e' un errore del codice.
+            # Prima finiva nel ramo generico sotto: traceback su input_line.py,
+            # toast "Astral - Errore" a raffica e autoriparazione su un file
+            # sano fino al circuit breaker. Ora e' un'uscita pulita.
+            checkpoint_save(messages)
+            save_persistent_history(messages)
+            console.print("\n[dim]Input terminato (EOF): uscita pulita.[/dim]")
+            break
         except KeyboardInterrupt:
             if _busy:
                 # Ctrl+C durante l'elaborazione: annulla SOLO il turno corrente,

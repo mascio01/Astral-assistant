@@ -115,6 +115,13 @@ def init_meta():
                 src_ref TEXT PRIMARY KEY,
                 purged_utc INTEGER
             )""")
+            # Watermark del backfill: offset in byte e numero di riga gia' processati
+            # su logs/executions.jsonl. Permette al bootstrap di leggere solo il delta.
+            c.execute("""CREATE TABLE IF NOT EXISTS memory_watermark (
+                key TEXT PRIMARY KEY,
+                byte_off INTEGER NOT NULL,
+                line_no INTEGER NOT NULL
+            )""")
             c.commit()
         finally:
             c.close()
@@ -381,16 +388,45 @@ def prune_usage(retention_days=_USAGE_RETENTION_DAYS, max_rows=_USAGE_MAX_ROWS):
     return out
 
 
+_OFF_CACHE = {"size": -1, "offs": []}
+
+
+def _line_offsets():
+    """Indice byte-offset delle righe del log (cache invalidata dal file size).
+
+    Evita la scansione O(N) per ogni riga da migrare: si costruisce una volta
+    sola e si riusa finche' il file non cresce.
+    """
+    try:
+        size = os.path.getsize(_EXEC_LOG)
+    except OSError:
+        return []
+    if _OFF_CACHE["size"] == size and _OFF_CACHE["offs"]:
+        return _OFF_CACHE["offs"]
+    offs = [0]
+    with open(_EXEC_LOG, "rb") as f:
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                break
+            offs.append(offs[-1] + len(raw))
+    _OFF_CACHE["size"], _OFF_CACHE["offs"] = size, offs
+    return offs
+
+
 def _migrate_v1(src_ref):
     """Migrazione backfill (versionata, idempotente): classifica il log raw in meta."""
     try:
-        with open(_EXEC_LOG, "r", encoding="utf-8") as f:
-            for i, line in enumerate(f, 1):
-                if "ln:%d" % i == src_ref:
-                    e = json.loads(line)
-                    break
-            else:
-                return False
+        try:
+            idx = int(str(src_ref).split(":", 1)[1])
+        except Exception:
+            return False
+        offs = _line_offsets()
+        if idx < 1 or idx >= len(offs):
+            return False
+        with open(_EXEC_LOG, "rb") as f:
+            f.seek(offs[idx - 1])
+            line = f.readline().decode("utf-8", "replace")
+        e = json.loads(line)
         ts_raw = e.get("ts") or ""
         try:
             ts_utc = int(datetime.fromisoformat(ts_raw).timestamp())
@@ -419,19 +455,60 @@ def bootstrap_meta():
     try:
         if not os.path.exists(_EXEC_LOG):
             return {"scanned": 0, "imported": 0, "skipped": 0, "error": 0}
+        # Esclusi: gia' in meta E purgati (tombstone), altrimenti la retention si annulla.
         with _LOCK:
             c = _conn()
             try:
                 have = {r[0] for r in c.execute("SELECT src_ref FROM memory_meta").fetchall()}
+                have |= {r[0] for r in c.execute("SELECT src_ref FROM memory_purged").fetchall()}
+                row = c.execute("SELECT byte_off, line_no FROM memory_watermark WHERE key='executions'").fetchone()
             finally:
                 c.close()
-        with open(_EXEC_LOG, "r", encoding="utf-8") as f:
-            total = sum(1 for _ in f)
-        missing = ["ln:%d" % i for i in range(1, total + 1) if ("ln:%d" % i) not in have]
-        for ref in missing:
-            _migrate_v1(ref)
-        return {"scanned": total, "imported": len(missing),
-                "skipped": total - len(missing), "error": 0}
+        off, lineno = (row[0], row[1]) if row else (0, 0)
+        if os.path.getsize(_EXEC_LOG) < off:  # file troncato/ruotato: ripartenza da zero
+            off, lineno = 0, 0
+        scanned = 0
+        batch = []
+        pos = off
+        with open(_EXEC_LOG, "rb") as f:
+            f.seek(off)
+            for raw in f:
+                if not raw.endswith(b"\n"):  # riga parziale in scrittura: non avanzare
+                    break
+                lineno += 1
+                scanned += 1
+                pos += len(raw)
+                ref = "ln:%d" % lineno
+                if ref in have:
+                    continue
+                try:
+                    batch.append((ref, json.loads(raw.decode("utf-8"))))
+                except Exception:
+                    continue
+        # Import batch + avanzamento watermark nella STESSA transazione (atomico).
+        imported = 0
+        with _LOCK:
+            c = _conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                for ref, e in batch:
+                    try:
+                        ts_utc = int(datetime.fromisoformat(e.get("ts") or "").timestamp())
+                    except Exception:
+                        ts_utc = int(time.time())
+                    c.execute("INSERT OR REPLACE INTO memory_meta "
+                              "(src_ref, session_id, tool, event_type, ts_utc, status, duration_ms) VALUES (?,?,?,?,?,?,?)",
+                              (ref, "migrated", str(e.get("tool"))[:120],
+                               "error" if e.get("error") else "action", ts_utc,
+                               e.get("status") or "ok", e.get("duration_ms")))
+                    imported += 1
+                c.execute("INSERT OR REPLACE INTO memory_watermark (key, byte_off, line_no) "
+                          "VALUES ('executions',?,?)", (pos, lineno))
+                c.commit()
+            finally:
+                c.close()
+        return {"scanned": scanned, "imported": imported,
+                "skipped": scanned - imported, "error": 0}
     except Exception as e:
         log_error("memory_meta.bootstrap", e)
         return {"scanned": 0, "imported": 0, "skipped": 0, "error": 1}

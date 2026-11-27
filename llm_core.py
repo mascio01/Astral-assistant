@@ -967,7 +967,7 @@ def repair_watchdog():
                         _env["ASTRAL_IN_REPAIR"] = "1"
                         subprocess.Popen(
                             [sys.executable, os.path.join(BASE_DIR, "repair_loop.py"),
-                             "--event", str(event.get("id"))],
+                             "--event", str(event.get("id")), "--hold"],
                             cwd=BASE_DIR,
                             env=_env,
                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),

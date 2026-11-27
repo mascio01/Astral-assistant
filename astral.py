@@ -360,7 +360,10 @@ def _parse_verdict_request(text):
             rest = match.group(1).strip()
     tokens = rest.split(None, 1)
     profilo = "standard"
-    if tokens and tokens[0].lower().strip(",;:.!") in ("lite", "--lite"):
+    # Accetta tutte le forme: "lite", "-lite", "--lite", "lite:", "lite,".
+    # Prima si toglievano solo le punteggiatura, quindi "/verdict-lite" (un solo
+    # trattino) non veniva riconosciuto e finiva dentro la domanda.
+    if tokens and tokens[0].lower().strip(",;:.!").lstrip("-") == "lite":
         profilo = "lite"
         rest = tokens[1].strip() if len(tokens) > 1 else ""
     # Forme naturali comuni: "verdetto su ...", "verdetto: ...".
@@ -661,9 +664,28 @@ def _start_loop_watchdog():
     return t
 
 
+def _boot_mark(label):
+    """[BOOT-PROF] Registra la durata di una fase di avvio in logs/boot_timing.jsonl.
+
+    Serve a misurare il primo avvio della giornata senza strumentazione esterna:
+    ogni riga e' {ts, phase, ms} cumulativo dall'inizio del processo.
+    """
+    try:
+        rec = {"ts": int(time.time()), "phase": label,
+               "ms": int((time.perf_counter() - _BOOT_T0) * 1000)}
+        p = os.path.join(BASE_DIR, "logs", "boot_timing.jsonl")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _BOOT_T0 = time.perf_counter()
     _start_loop_watchdog()
     init_db()
+    _boot_mark("watchdog+init_db")
     try:
         from tools import task_tracker as _tt
         _tt.init_tasks()
@@ -674,7 +696,9 @@ if __name__ == "__main__":
                           f"avvisi={len(_rep['warnings'])}[/dim]")
     except Exception:
         pass  # mai bloccare l'avvio per il tracker
+    _boot_mark("task_tracker_sync")
     _bs = bootstrap_meta()
+    _boot_mark("bootstrap_meta")
     console.print(f"[dim][meta] bootstrap: scanned={_bs.get('scanned', 0)} imported={_bs.get('imported', 0)} skipped={_bs.get('skipped', 0)} error={_bs.get('error', 0)}[/dim]")
     try:
         from utils import selfmap
@@ -682,6 +706,7 @@ if __name__ == "__main__":
         if selfmap.is_stale():  # rigenera solo se i sorgenti sono piu' recenti della mappa
             selfmap.generate()  # indice semantico completo
         selfmap.refresh_bootstrap()  # contesto minimo derivato e verificabile
+        _boot_mark("selfmap")
         # KM03: hash catalogo + stat fonti, rigenera solo se qualcosa e' cambiato
         selfmap.refresh_knowledge_map_if_needed()
         selfmap.start_watcher()  # sincronizzazione continua durante il runtime
@@ -721,6 +746,7 @@ if __name__ == "__main__":
                               f"{_ecc_res.get('error', '')}[/dim]")
     except Exception:
         pass  # mai bloccare l'avvio per le skill ECC
+    _boot_mark("ecc_skills")
     if "--repair" in sys.argv:
         try:
             auto_repair()
