@@ -22,7 +22,9 @@ Fallback: se prompt_toolkit non e' disponibile o non c'e' una TTY si torna a
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 
 from rich.markup import escape
 
@@ -41,6 +43,34 @@ _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 # Va deciso a runtime, altrimenti il Backspace semplice cancellerebbe
 # una parola intera.
 _WORD_DELETE_BYTE = "\x7f"
+
+
+def stdin_is_interactive():
+    """True se stdin e' una console vera con un utente davanti.
+
+    Serve a distinguere un utente interattivo da un processo headless o da una
+    pipe gia' chiusa dal padre.
+
+    Su Windows ``sys.stdin.isatty()`` NON basta: risponde True anche per il
+    device ``NUL`` (e' comunque un character device), quindi un processo
+    lanciato con ``stdin=subprocess.DEVNULL`` sembrerebbe interattivo.
+    Si interroga quindi ``GetConsoleMode`` sull'handle reale, che fallisce
+    esattamente quando non c'e' una console collegata.
+    """
+    try:
+        if not sys.stdin:
+            return False
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            mode = ctypes.c_uint32()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle,
+                                                             ctypes.byref(mode)))
+        return bool(sys.stdin.isatty())
+    except Exception:
+        return False
 
 
 def _detect_word_delete_byte():
@@ -154,7 +184,19 @@ def read_user_input(prompt_markup=""):
 
     Ritorna il testo gia' convertito in una sola riga (senza strip finale dei
     soli a capo). Solleva ``KeyboardInterrupt`` / ``EOFError`` come ``input()``.
+
+    [FIX EOF-NOTIFY] Con stdin chiuso o non interattivo la funzione solleva
+    subito ``EOFError`` invece di ripiegare su ``console.input()``.
+    Prima ogni processo headless produceva un traceback che puntava qui,
+    veniva classificato come errore generico del codice e faceva partire sia i
+    toast "Astral - Errore" sia l'autoriparazione su un file sano.
+    L'assenza di input non e' un bug del codice ma la fine dello stream, quindi
+    il chiamante tratta ``EOFError`` come uscita pulita.
+    Il fallback classico resta attivo solo quando c'e' davvero una TTY.
     """
+    if not stdin_is_interactive():
+        raise EOFError("stdin non interattivo: nessun input disponibile")
+
     session = _get_session()
     if session is None:
         raw = console.input(prompt_markup + " " if prompt_markup else "")
@@ -168,9 +210,11 @@ def read_user_input(prompt_markup=""):
     except (KeyboardInterrupt, EOFError):
         raise
     except Exception:
-        # Terminale non interattivo o sessione rotta: fallback classico.
+        # Sessione rotta su terminale reale: fallback classico.
+        if not stdin_is_interactive():
+            raise EOFError("stdin non interattivo: nessun input disponibile")
         raw = console.input(prompt_markup + " " if prompt_markup else "")
     return to_one_line(raw).strip()
 
 
-__all__ = ["read_user_input", "to_one_line"]
+__all__ = ["read_user_input", "to_one_line", "stdin_is_interactive"]

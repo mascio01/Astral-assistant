@@ -586,6 +586,98 @@ def _run_repair(state: SelfRepairState) -> SelfRepairState:
     return state
 
 
+_HOLD_MAX_ROUNDS = 5
+_HOLD_RETRY_DELAY_S = 20
+
+
+def _say(message):
+    """Scrive una riga nella finestra del riparatore senza mai sollevare."""
+    try:
+        console.print(message)
+        return
+    except Exception:
+        pass
+    try:
+        sys.stdout.write(str(message) + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
+def _wait_or_key(seconds):
+    """Attende ``seconds`` oppure un tasto premuto nella finestra."""
+    try:
+        import msvcrt
+
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if msvcrt.kbhit():
+                msvcrt.getch()
+                return True
+            time.sleep(0.2)
+        return False
+    except Exception:
+        try:
+            time.sleep(seconds)
+        except Exception:
+            pass
+        return False
+
+
+def _run_with_hold(event):
+    """Esegue la riparazione; con ``--hold`` ritenta finche' l'errore non e' risolto.
+
+    La finestra del watchdog resta aperta tra un tentativo e l'altro invece di
+    chiudersi al primo fallimento silenzioso.
+    """
+    hold = "--hold" in sys.argv
+    rounds = _HOLD_MAX_ROUNDS if hold else 1
+    state = None
+    for i in range(rounds):
+        state = repair_event(event) if event is not None else repair_from_log()
+        if state.status == "success" or not hold:
+            return state
+        if i + 1 < rounds:
+            _say("[yellow]Errore non ancora risolto su %s (%s): nuovo tentativo "
+                 "tra %ds (%d/%d).[/yellow]" % (
+                     os.path.basename(state.file_path or "?"),
+                     state.error_type or "?", _HOLD_RETRY_DELAY_S,
+                     i + 2, rounds))
+            time.sleep(_HOLD_RETRY_DELAY_S)
+    return state
+
+
+def _hold_finish(state):
+    """Mostra l'esito nella finestra del watchdog e la lascia chiudere."""
+    ok = getattr(state, "status", "") == "success"
+    name = os.path.basename(getattr(state, "file_path", "") or "?")
+    etype = getattr(state, "error_type", "") or "?"
+    if ok:
+        _say("[green]Riparazione riuscita su %s (%s).[/green]" % (name, etype))
+        _say("[dim]Errore risolto: la finestra si chiude fra pochi secondi "
+             "(o premi un tasto per chiuderla subito).[/dim]")
+        wait_s = 10
+    else:
+        _say("[red]Riparazione NON riuscita su %s (%s).[/red]" % (name, etype))
+        _say("[yellow]L'errore non e' stato risolto automaticamente dopo %d tentativi.[/yellow]"
+             % getattr(state, "attempts", 0))
+        wait_s = 60
+    try:
+        from ui import sys_notify as _sys_notify
+
+        if ok:
+            _sys_notify.notify("Astral - Self-repair",
+                               "Riparazione riuscita su %s." % name,
+                               kind="repair_done")
+        else:
+            _sys_notify.notify("Astral - Self-repair",
+                               "Riparazione NON riuscita su %s." % name,
+                               kind="repair_failed")
+    except Exception:
+        pass
+    _wait_or_key(wait_s)
+
+
 def _cli():
     # [FIX ENC-3] Il riparatore non deve pubblicare eventi sul bus: se fallisce
     # (es. errore di rendering) genererebbe un nuovo evento -> nuovo repair ->
@@ -645,7 +737,7 @@ def _cli():
                 bus = None
         if event_id and event is None:
             return  # evento gia' preso in carico da un altro riparatore
-        state = repair_event(event) if event is not None else repair_from_log()
+        state = _run_with_hold(event)
         # [FIX LOOP] Conta i fallimenti per target: dopo FAIL_THRESHOLD il
         # watchdog smette di rilanciare repair automatici su quel file.
         if state.status != "success":
@@ -694,6 +786,13 @@ def _cli():
         else:
             _log_run("fine riparazione: status=%s file=%s tentativi=%s" % (
                 state.status, os.path.basename(state.file_path or "?"), state.attempts))
+        # [FIX HOLD-WINDOW] Con --hold la finestra resta aperta fino all'esito
+        # e mostra un messaggio di conferma prima di chiudersi.
+        if "--hold" in sys.argv:
+            try:
+                _hold_finish(state)
+            except Exception as exc:
+                log_error("repair_loop/hold_finish", exc)
     finally:
         try:
             os.remove(lock)
