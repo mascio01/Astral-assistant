@@ -747,6 +747,17 @@ if __name__ == "__main__":
     except Exception:
         pass  # mai bloccare l'avvio per le skill ECC
     _boot_mark("ecc_skills")
+    # Controllo aggiornamenti git: non bloccante (fetch in thread, max ~1.5s),
+    # nessuna rete se l'utente ha detto "no" negli ultimi 6 ore.
+    try:
+        from utils import update_check as _upd
+
+        _upd_res = _upd.check_on_startup(console=console)
+        _boot_mark("update_check")
+        if _upd_res.get("status") == "updated":
+            console.print("[dim][update] riavvia Astral per usare il nuovo codice[/dim]")
+    except Exception:
+        pass  # mai bloccare l'avvio per il controllo aggiornamenti
     if "--repair" in sys.argv:
         try:
             auto_repair()
