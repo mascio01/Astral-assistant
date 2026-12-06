@@ -193,6 +193,16 @@ memory.db
 /graph.json
 /manifest.json
 /.graphify_labels*.json
+
+# Dati locali e backup (non versionati)
+.sync_bk_*/
+.backup_relay_fix_*/
+_giove_pkgs/
+_pt/
+tools/py37/
+tools/Win11Debloat/
+*.bak_sync_*
+tmp_*.jpg
 # Documentazione pacchetto upstream Graphify (solo riferimento)
 /g_readme.md
 /g_pyproject.toml
