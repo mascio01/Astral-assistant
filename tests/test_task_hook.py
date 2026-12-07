@@ -17,6 +17,11 @@ from utils import task_hook as H
 from _test_support import Patcher, cleanup, run_all, temp_dir
 
 
+# Stato finto delle task usato dai test: id -> status.
+# 42 e 1 sono 'in_progress' (validi), 7 e' 'integrated' (chiuso).
+_FAKE_TASKS = {1: "in_progress", 42: "in_progress", 7: "integrated"}
+
+
 class Hook(object):
     """Isola task_hook su una cartella temporanea (log bypass e repo finto)."""
 
@@ -27,6 +32,16 @@ class Hook(object):
     def __enter__(self):
         self.p.set(H, "BASE_DIR", self.tmp)
         os.makedirs(os.path.join(self.tmp, ".git"), exist_ok=True)
+        # Isola la validazione dell'ID dal DB reale: senza questo i test
+        # dipenderebbero dallo stato delle task sulla macchina.
+        from tools import task_tracker as _tt
+
+        def _fake_get_task(task_id):
+            if task_id in _FAKE_TASKS:
+                return {"id": task_id, "status": _FAKE_TASKS[task_id]}
+            return {"error": "Task %s inesistente." % task_id}
+
+        self.p.set(_tt, "get_task", _fake_get_task)
         return self
 
     def scrivi(self, contenuto):
@@ -80,6 +95,19 @@ def test_commit_msg_file_inesistente_non_blocca():
 def test_commit_msg_usa_la_prima_riga_per_le_esenzioni():
     with Hook() as h:
         assert H.cmd_commit_msg(h.scrivi("feat(#1): titolo\n\nMerge di altra roba\n")) == 0
+
+
+def test_commit_msg_rifiuta_id_inesistente_nel_db():
+    with Hook() as h:
+        assert H.cmd_commit_msg(h.scrivi("feat(#999): id mai allocato\n")) == 1
+        assert "inesistente" in h.bypass_log()
+
+
+def test_commit_msg_rifiuta_id_gia_integrato():
+    with Hook() as h:
+        # Riusare un ID chiuso per lavoro nuovo e' l'errore che ha generato i #0.
+        assert H.cmd_commit_msg(h.scrivi("chore(#7): lavoro nuovo su id chiuso\n")) == 1
+        assert "integrato" in h.bypass_log()
 
 
 # ------------------------------------------------------------------ post-merge
