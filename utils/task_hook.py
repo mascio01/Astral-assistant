@@ -40,13 +40,35 @@ def cmd_commit_msg(msg_file):
     if first.startswith("Merge ") or first.startswith("Revert "):
         return 0
     try:
-        from tools.task_tracker import validate_commit_msg, extract_task_id
+        from tools.task_tracker import validate_commit_msg, extract_task_id, get_task
     except Exception:
         return 0  # tracker non disponibile: non bloccare il lavoro
-    if validate_commit_msg(msg):
-        return 0
-    _log_bypass(f"RIFIUTATO: {first[:120]}")
-    return 1
+    if not validate_commit_msg(msg):
+        _log_bypass(f"RIFIUTATO (nessun ID): {first[:120]}")
+        return 1
+    # L'ID deve esistere davvero nel DB e non essere gia' chiuso.
+    tid = extract_task_id(msg)
+    try:
+        task = get_task(tid)
+    except Exception:
+        return 0  # DB non raggiungibile: non bloccare il lavoro
+    if not task or task.get("error"):
+        _log_bypass(f"RIFIUTATO (ID {tid} inesistente): {first[:120]}")
+        print(
+            "COMMIT RIFIUTATO: la task #%s non esiste nel DB.\n"
+            "Crea prima la task (task_tracker.create_task) e usa l'ID assegnato." % tid,
+            file=sys.stderr,
+        )
+        return 1
+    if task.get("status") == "integrated":
+        _log_bypass(f"RIFIUTATO (ID {tid} gia' integrato): {first[:120]}")
+        print(
+            "COMMIT RIFIUTATO: la task #%s e' gia' 'integrated'.\n"
+            "Non riusare un ID chiuso per lavoro nuovo: crea una nuova task." % tid,
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 def cmd_post_merge(squash_flag):
