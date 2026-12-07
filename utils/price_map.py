@@ -32,24 +32,30 @@ _CATALOG_CACHE = {}
 # model-id: (prompt USD/1M, completion USD/1M)
 # NB: get_price fa match per ID ESATTO (il catalogo non fa piu' sottostringa),
 # quindi le voci utili sono gli ID pieni; gli alias brevi servono a /model.
+# Tabella riallineata al catalogo OpenRouter il 2026-12-07 (.or_models_cache.json):
+# vale solo come fallback offline, il catalogo live resta la fonte autorevole.
 PRICES = {
-    "deepseek/deepseek-v4.1-flash": (0.10, 0.50),
-    "deepseek/deepseek-v4-flash-vision-exp": (0.22, 0.66),
+    # Pool canonico: senza queste due voci get_price() restituiva None in caso
+    # di catalogo non raggiungibile, azzerando la stima di costo del router.
+    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.20),
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
+    "deepseek/deepseek-v4.1-flash": (0.0503, 0.48),
+    "deepseek/deepseek-v4-flash-vision-exp": (0.2156, 0.6468),
     "openai/gpt-6-luna": (0.10, 0.50),
     "qwen/qwen3.8-flash": (0.15, 0.47),
     "qwen/qwen3.7-flash": (0.03, 0.13),
-    "z-ai/glm-5.3-flash": (0.0285, 0.0923),
-    "deepseek/deepseek-v4-flash-0731": (0.04, 0.64),
-    "deepseek-v4-flash-0731": (0.04, 0.64),
-    "deepseek-v4-flash-latest": (0.0352, 0.1056),   # alias '~...-latest' SCONTATO (OpenRouter)
+    "z-ai/glm-5.3-flash": (0.0356, 0.0815),
+    "deepseek/deepseek-v4-flash-0731": (0.06, 0.18),
+    "deepseek-v4-flash-0731": (0.06, 0.18),
+    "deepseek-v4-flash-latest": (0.0458, 0.27),   # alias '~...-latest': input piu' basso ma output PIU' CARO del 0731 stabile
     "deepseek": (0.27, 1.10),
-    "glm-5.3": (0.10, 0.30),
-    "deepseek-v4.1-flash": (0.10, 0.50),
-    "deepseek-v4-flash-vision-exp": (0.22, 0.66),
+    "glm-5.3": (0.0697, 1.4),
+    "deepseek-v4.1-flash": (0.0503, 0.48),
+    "deepseek-v4-flash-vision-exp": (0.2156, 0.6468),
     "gpt-6-luna": (0.10, 0.50),
     "qwen3.8-flash": (0.15, 0.47),
     "qwen3.7-flash": (0.03, 0.13),
-    "glm-5.3-flash": (0.0285, 0.0923),
+    "glm-5.3-flash": (0.0356, 0.0815),
     "glm": (0.60, 2.20),
     "qwen": (0.15, 0.60),
     "llama": (0.10, 0.40),

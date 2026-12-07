@@ -26,7 +26,7 @@ RUOLI = {
         "descrizione": "Revisione avversariale di un diff/patch: rischi, bug, regressioni.",
         "tools": ["read_file", "search"],
         # Fallback solo se il router dinamico non e' disponibile.
-        "modello_fallback": "deepseek/deepseek-v4.1-flash",
+        "modello_fallback": "deepseek/deepseek-v4.1-flash-1017",
         "temp": 0.4,
     },
 }

@@ -272,7 +272,8 @@ def test_active_categories_aggiunge_contesto_senza_duplicare():
 def test_profile_bonus_premia_i_modelli_giusti():
     quick = R._context_features("dammi solo il risultato veloce")
     assert R._profile_bonus("deepseek/deepseek-v4-flash-0731", quick, "conversazione") > 0
-    # Policy di costo: su codice NON complesso il default e' il 0731 (input 0.04/M).
+    # Policy di costo: su codice NON complesso il default e' il 0731
+    # (input ~0/M sul catalogo OpenRouter al 2026-12-07).
     semplice = R._context_features("scrivi uno script python")
     assert semplice["code_complex"] is False
     assert R._profile_bonus("deepseek/deepseek-v4-flash-0731", semplice, "codice") > \

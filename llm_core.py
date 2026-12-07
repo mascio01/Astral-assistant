@@ -193,7 +193,7 @@ telemetry_enabled = True
 
 # Modelli dedicati al routing dinamico intelligente (tutti verificati e operativi)
 MODEL_CONVERSATION = "deepseek/deepseek-v4-flash-0731"
-MODEL_CODE = "deepseek/deepseek-v4.1-flash"
+MODEL_CODE = "deepseek/deepseek-v4.1-flash-1017"
 # Modello dedicato al ragionamento (terzo slot del pool dinamico).
 MODEL_REASONING = "z-ai/glm-5.3-flash"
 
@@ -201,8 +201,9 @@ MODELS = {
     "deepseek": "deepseek/deepseek-v4-flash-0731",
     "1": "deepseek/deepseek-v4-flash-0731",
     "deepseek-flash": "deepseek/deepseek-v4-flash-0731",
-    "deepseek-v4.1": "deepseek/deepseek-v4.1-flash",
-    "v4.1": "deepseek/deepseek-v4.1-flash",
+    "deepseek-v4.1": "deepseek/deepseek-v4.1-flash-1017",
+    "v4.1": "deepseek/deepseek-v4.1-flash-1017",
+    "1017": "deepseek/deepseek-v4.1-flash-1017",
     "sol": "openai/gpt-5.6-sol",
     "5.6": "openai/gpt-5.6-sol",
     "gpt-5.6": "openai/gpt-5.6-sol",
@@ -218,18 +219,21 @@ MODELS = {
 }
 
 # Full IDs verificati su OpenRouter (ammessi oltre ai valori di MODELS)
-EXTRA_VALID_MODELS = {"deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4.1-flash",
+EXTRA_VALID_MODELS = {"deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4.1-flash-1017",
                       "qwen/qwen3.8-flash", "z-ai/glm-5.3-flash"}
 
-# Pool a 2 modelli per codice/conversazione: il 0731 e' il default (input
-# 0.04/M); il 4.1-flash (input 0.10/M) entra solo su codice complesso. Il terzo
-# modello serve solo il ragionamento. gpt-6-luna rimosso: reasoning 8.18 e
-# affidabilita' 5.59, il piu' basso del pool su entrambi gli assi. glm-5.3-flash
-# sostituisce qwen3.7-flash: input 0.0285/M e output 0.0923/M, piu' economico
-# su entrambi gli assi, con contesto 1M.
+# Pool a 2 modelli per codice/conversazione + un modello per il ragionamento.
+# Prezzi verificati sul catalogo OpenRouter il 2026-12-07 ($/1M in/out):
+#   0731           0.06   / 0.18   (output piu' economico del pool)
+#   v4.1-flash-1017 0.02  / 0.20   (piu' economico su entrambi gli assi)
+#   (la variante senza suffisso, 0.0503 / 0.48, e' stata scartata: costa di piu'
+#    ed e' piu' debole sul codice, 9.02 vs 9.60)
+#   glm-5.3-flash  0.0356 / 0.0815 (piu' economico su ENTRAMBI gli assi)
+# gpt-6-luna rimosso: reasoning 8.18 e affidabilita' 5.59, il piu' basso del
+# pool su entrambi gli assi.
 DYNAMIC_MODELS_POOL = [
     "deepseek/deepseek-v4-flash-0731",
-    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1017",
     "z-ai/glm-5.3-flash",
 ]
 

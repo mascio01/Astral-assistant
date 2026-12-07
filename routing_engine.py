@@ -107,11 +107,11 @@ _PERSONAL_LOCK = threading.RLock()
 # _pool_dinamico() arricchisce con benchmark_data.pool_suggerito() SOLO le scelte
 # per gruppo, ma il candidato e' sempre selezionato dentro questo stesso set.
 # POLICY DI COSTO: 2 modelli per codice/conversazione, non 3. Il 0731 e' il
-# default (input 0.04/M); il 4.1-flash entra solo su codice complesso
-# (input 0.10/M, 2.5x). Il terzo modello serve SOLO il ragionamento.
+# default (input 0.06/M); il 4.1-flash entra solo su codice complesso
+# (input 0.0503/M). Il terzo modello serve SOLO il ragionamento.
 # gpt-6-luna rimosso: reasoning 8.18 e affidabilita' 5.59, cioe' il piu' basso
 # del pool su entrambi gli assi, a un costo non inferiore agli altri.
-# glm-5.3-flash lo sostituisce: 0.0285/0.0923 $/M (piu' economico di
+# glm-5.3-flash lo sostituisce: 0.0356/0.0815 $/M (piu' economico di
 # qwen3.7-flash su entrambi gli assi) e contesto 1M. Punteggi LiveBench
 # reali: reasoning 7.76, codice 8.06, affidabilita' 7.82.
 ROUTING_POOL = [

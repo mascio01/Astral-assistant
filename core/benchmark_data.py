@@ -622,13 +622,13 @@ def _build_models() -> dict:
 # ------------------------------------------------------------------ Public --
 # Pool CANONICO (specchio di llm_core.DYNAMIC_MODELS_POOL). Il routing NON si
 # allarga mai oltre questi modelli: qualunque selezione per gruppo cade solo qui.
-# 2 modelli per policy di costo: 0731 e' il default (input 0.04/M), 4.1-flash
-# entra solo su codice complesso (input 0.10/M). Il terzo modello serve solo il
+# 2 modelli per policy di costo: 0731 e' il default (input 0.06/M), 4.1-flash
+# entra solo su codice complesso (input 0.0503/M). Il terzo modello serve solo il
 # ragionamento. gpt-6-luna rimosso: reasoning 8.18 e affidabilita' 5.59, il
-# piu' basso del pool su entrambi gli assi. Sostituito da glm-5.3-flash
-# (0.0285/0.0923 $/M, contesto 1M): piu' economico di qwen3.7-flash su
-# entrambi gli assi. Punteggi: la variante flash non e' ancora in LiveBench,
-# si usano come proxy quelli di glm-5.3 (8.5 codice, 8.0 conversazione).
+# piu' basso del pool su entrambi gli assi. glm-5.3-flash
+# (0.0356/0.0815 $/M, contesto 1M) e' il piu' economico del pool su entrambi
+# gli assi; ha punteggi LiveBench reali (release 2026-10-14): codice 8.06,
+# conversazione 7.38, reasoning 7.76.
 POOL_CANONICO = [
     "deepseek/deepseek-v4-flash-0731",
     "deepseek/deepseek-v4.1-flash-1017",

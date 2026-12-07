@@ -49,7 +49,8 @@ DEFAULT_CATALOG = {
             "caveats": "I prezzi possono essere incompleti o cambiare lato provider.",
             "review_due": "", "status": "active",
             "related_ids": ["model_benchmarks", "routing_history"],
-            "precedence": "prices_override.json > price_map.PRICES > .or_models_cache.json",
+            "precedence": "get_price(): prices_override.json > .or_models_cache.json > price_map.PRICES",
+            "last_sync": "catalogo OpenRouter riallineato il 2026-12-07",
             "sources": [
                 {"id": "lb_cost", "pattern": ".lb_cost_*.csv", "role": "data",
                  "required": False, "freshness_days": 30,
