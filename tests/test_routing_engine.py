@@ -270,37 +270,41 @@ def test_active_categories_aggiunge_contesto_senza_duplicare():
 
 
 def test_profile_bonus_premia_i_modelli_giusti():
+    # Su turno RAPIDO la latenza e' il criterio: vince il 1017 (~3x piu' veloce),
+    # non il default economico. Il premio di default non deve affossarlo.
     quick = R._context_features("dammi solo il risultato veloce")
-    assert R._profile_bonus("deepseek/deepseek-v4-flash-0731", quick, "conversazione") > 0
-    # Policy di costo: su codice NON complesso il default e' il 0731
-    # (input ~0/M sul catalogo OpenRouter al 2026-12-07).
-    semplice = R._context_features("scrivi uno script python")
-    assert semplice["code_complex"] is False
-    assert R._profile_bonus("deepseek/deepseek-v4-flash-0731", semplice, "codice") > \
-        R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", semplice, "codice")
-    # Su codice COMPLESSO il 4.1-flash (input 0.10/M) deve invece vincere.
+    assert quick["quick"] is True
+    assert R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", quick, "conversazione") > \
+        R._profile_bonus("deepseek/deepseek-v4.1-flash-1214", quick, "conversazione")
+    # Fuori dai turni rapidi il default economico e' il 1214 (in 0.02/M).
+    normale = R._context_features("scrivi uno script python")
+    assert normale["quick"] is False
+    assert R._profile_bonus("deepseek/deepseek-v4.1-flash-1214", normale, "codice") > \
+        R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", normale, "codice")
+    # Su codice COMPLESSO la policy TACE: li' decidono i benchmark reali
+    # (coding + affidabilita'), non un premio scritto a mano.
     complesso = R._context_features("rifattorizza e ottimizza questo algoritmo")
     assert complesso["code_complex"] is True
-    assert R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", complesso, "codice") > \
-        R._profile_bonus("deepseek/deepseek-v4-flash-0731", complesso, "codice")
+    assert R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", complesso, "codice") == \
+        R._profile_bonus("deepseek/deepseek-v4.1-flash-1214", complesso, "codice") == 0.0
 
 
-def test_profile_bonus_ragionamento_spegne_il_premio_al_0731():
-    """Sul ragionamento il bonus fisso al 0731 deve essere neutralizzato:
+def test_profile_bonus_ragionamento_spegne_il_premio_al_default():
+    """Sul ragionamento il bonus fisso al default deve essere neutralizzato:
     altrimenti il confronto sul reasoning reale non avverrebbe mai."""
     feat = R._context_features("ragiona passo per passo e valuta i trade-off")
-    b0731 = R._profile_bonus("deepseek/deepseek-v4-flash-0731", feat, "ragionamento")
-    b41 = R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", feat, "ragionamento")
+    b1214 = R._profile_bonus("deepseek/deepseek-v4.1-flash-1214", feat, "ragionamento")
+    b1017 = R._profile_bonus("deepseek/deepseek-v4.1-flash-1017", feat, "ragionamento")
     # I due deepseek restano vicini: nessun premio di policy da +0.45.
-    assert abs(b0731 - b41) < 0.30
+    assert abs(b1214 - b1017) < 0.30
 
 
 def test_pool_include_il_modello_di_ragionamento():
     """Il terzo modello serve SOLO il ragionamento: codice/conversazione restano
     ai due deepseek, che sono la policy di costo."""
-    assert R.ROUTING_POOL == ["deepseek/deepseek-v4-flash-0731",
+    assert R.ROUTING_POOL == ["deepseek/deepseek-v4.1-flash-1214",
                               "deepseek/deepseek-v4.1-flash-1017",
-                              "z-ai/glm-5.3-flash",
+                              "mistralai/mistral-5-flash",
                               "anthropic/claude-haiku-5.5"]
     # Nessun modello "caro" e' entrato come default di conversazione.
     assert "openai/gpt-5.6-luna" not in R.ROUTING_POOL

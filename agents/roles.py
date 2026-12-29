@@ -83,7 +83,7 @@ def run_role(ruolo: str, contesto: str = "", depth: int = 0) -> dict:
     try:
         modello = route_model(routing_input, context=[])
     except Exception:
-        modello = r.get("modello_fallback", "deepseek/deepseek-v4-flash-0731")
+        modello = r.get("modello_fallback", "deepseek/deepseek-v4.1-flash-1214")
     try:
         # [FIX subagent-vuoti] max_tokens=900 veniva interamente consumato dai
         # reasoning_tokens dei modelli con reasoning nativo (es. deepseek-v4.1-flash):

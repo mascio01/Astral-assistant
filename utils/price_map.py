@@ -37,7 +37,9 @@ _CATALOG_CACHE = {}
 PRICES = {
     # Pool canonico: senza queste due voci get_price() restituiva None in caso
     # di catalogo non raggiungibile, azzerando la stima di costo del router.
-    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.20),
+    "deepseek/deepseek-v4.1-flash-1017": (0.04, 0.30),
+    "deepseek/deepseek-v4.1-flash-1214": (0.02, 0.10),
+    "mistralai/mistral-5-flash": (0.084, 0.24),
     "anthropic/claude-haiku-5.5": (0.10, 0.50),
     "deepseek/deepseek-v4.1-flash": (0.0503, 0.48),
     "deepseek/deepseek-v4-flash-vision-exp": (0.2156, 0.6468),

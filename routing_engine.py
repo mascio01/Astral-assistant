@@ -106,18 +106,24 @@ _PERSONAL_LOCK = threading.RLock()
 # Pool operativo (specchio di llm_core.DYNAMIC_MODELS_POOL).
 # _pool_dinamico() arricchisce con benchmark_data.pool_suggerito() SOLO le scelte
 # per gruppo, ma il candidato e' sempre selezionato dentro questo stesso set.
-# POLICY DI COSTO: 2 modelli per codice/conversazione, non 3. Il 0731 e' il
-# default (input 0.06/M); il 4.1-flash entra solo su codice complesso
-# (input 0.0503/M). Il terzo modello serve SOLO il ragionamento.
-# gpt-6-luna rimosso: reasoning 8.18 e affidabilita' 5.59, cioe' il piu' basso
-# del pool su entrambi gli assi, a un costo non inferiore agli altri.
-# glm-5.3-flash lo sostituisce: 0.0356/0.0815 $/M (piu' economico di
-# qwen3.7-flash su entrambi gli assi) e contesto 1M. Punteggi LiveBench
-# reali: reasoning 7.76, codice 8.06, affidabilita' 7.82.
+# POLICY DI COSTO (release LiveBench 2026-12-16, prezzi OpenRouter reali):
+#   1214 = default. in 0.02 / out 0.10 $/M, coding 6.73, reasoning 9.11,
+#          affidabilita' 7.93. Domina il 1017 su tutti e tre gli assi ed e'
+#          piu' economico: e' il default per codice e conversazione.
+#   1017 = riserva di VELOCITA' (~3x il 1214). in 0.04 / out 0.30, coding
+#          6.41, reasoning 8.91. Entra quando la latenza conta piu' della
+#          qualita' (prompt brevi, turni rapidi).
+#   mistral-5-flash = specialista ragionamento. in 0.084 / out 0.24,
+#          reasoning 9.16 (migliore del pool), coding 6.63, affidabilita'
+#          7.98. Sostituisce glm-5.3-flash, che perdeva su tutti e tre gli
+#          assi a costo quasi identico.
+#   haiku-5.5 = fallback di qualita' quando il budget lo consente.
+# Il 0731 e' stato rimosso: non compare piu' nella tabella LiveBench
+# 2026-12-16 e i suoi punteggi erano ereditati per famiglia.
 ROUTING_POOL = [
-    "deepseek/deepseek-v4-flash-0731",
+    "deepseek/deepseek-v4.1-flash-1214",
     "deepseek/deepseek-v4.1-flash-1017",
-    "z-ai/glm-5.3-flash",
+    "mistralai/mistral-5-flash",
     "anthropic/claude-haiku-5.5",
 ]
 
@@ -140,6 +146,17 @@ DEFAULT_BENCHMARK = {
     "deepseek/deepseek-v4-pro": {"conversazione": 8.5, "codice": 8.0, "reasoning": 8.27, "affidabilita": 8.0, "costo": 6.5},
     "z-ai/glm-5.3": {"conversazione": 8.0, "codice": 8.5, "reasoning": 8.58, "affidabilita": 8.5, "costo": 7.0},
     "openai/gpt-5.6-luna": {"conversazione": 7.26, "codice": 8.29, "reasoning": 8.56, "affidabilita": 6.01, "costo": 7.5},
+    # --- Pool corrente (LiveBench 2026-12-16, prezzi OpenRouter reali) ---
+    # 1214: in 0.02 / out 0.10. coding 6.73, reasoning 9.11, aff. 7.93.
+    "deepseek/deepseek-v4.1-flash-1214": {"conversazione": 8.26, "codice": 6.73, "reasoning": 9.11, "affidabilita": 7.93, "costo": 9.8},
+    # 1017: in 0.04 / out 0.30. coding 6.41, reasoning 8.91, aff. 7.76.
+    # Riserva di velocita' (~3x il 1214), non default.
+    "deepseek/deepseek-v4.1-flash-1017": {"conversazione": 8.07, "codice": 6.41, "reasoning": 8.91, "affidabilita": 7.76, "costo": 9.2},
+    # mistral-5-flash: in 0.084 / out 0.24. coding 6.63, reasoning 9.16
+    # (migliore del pool), aff. 7.98. Specialista ragionamento.
+    "mistralai/mistral-5-flash": {"conversazione": 7.9, "codice": 6.63, "reasoning": 9.16, "affidabilita": 7.98, "costo": 9.1},
+    # haiku-5.5: in 0.10 / out 0.50. coding 6.88, reasoning 8.24, aff. 6.81.
+    "anthropic/claude-haiku-5.5": {"conversazione": 7.51, "codice": 6.88, "reasoning": 8.24, "affidabilita": 6.81, "costo": 8.4},
 }
 
 _CODE_MARKERS = ["`", "def ", "class ", "import ", "function", "=>", "const ",
@@ -333,16 +350,18 @@ _INFO_HINTS = (
 _LONG_HINTS = ("in dettaglio", "passo passo", "analizza tutto", "approfondito", "completo", "molti file", "grande progetto")
 _ACTION_HINTS = ("esegui", "modifica", "crea", "scrivi", "correggi", "installa", "lancia", "sposta", "cancella")
 
-# --- Policy di costo (obiettivo: risparmiare) ---------------------------------
-# Il 0731 costa 0.04 USD/M in input contro 0.10 del 4.1-flash, e l'input e' ~96%
-# dei token di Astral: il 0731 e' quindi il DEFAULT per tutto. Il 4.1-flash entra
-# solo su "codice complesso", dove la qualita' in piu' (LiveBench coding 8.0 vs
-# 7.5) ripaga il sovrapprezzo. Il divario di score ufficiale tra i due e' ~0.15
-# (conversazione) e ~0.28 (codice): i bonus sotto lo coprono con margine.
-_POLICY_DEFAULT_BONUS = 0.45          # premio al 0731 quando NON c'e' codice complesso
-_POLICY_41_ON_DEFAULT = -0.45         # speculare: il 4.1-flash paga il suo costo
-_POLICY_0731_CODE_COMPLEX = 0.30      # il 0731 non e' escluso, ma resta dietro
-_POLICY_41_CODE_COMPLEX = 0.95        # qui il 4.1-flash deve vincere
+# --- Policy di costo ---------------------------------------------------------
+# Regola unica: la policy interviene SOLO dove i benchmark non discriminano
+# abbastanza (turni ordinari), come tie-breaker simmetrico tra i due deepseek.
+# Dove i punteggi reali parlano chiaro la policy TACE:
+#   - codice complesso -> decidono coding/affidabilita' LiveBench;
+#   - ragionamento     -> decide lo score reasoning;
+#   - turno rapido     -> decide la latenza (~3x a favore del 1017), asse che i
+#                         benchmark non misurano.
+# Nessun premio scritto a mano puo' ribaltare un verdetto dei benchmark.
+_POLICY_DEFAULT_BONUS = 0.45          # premio al 1214 nei turni ordinari
+_POLICY_41_ON_DEFAULT = -0.45         # speculare: il 1017 paga il suo costo
+_POLICY_SPEED_BONUS = 0.35            # premio al 1017 quando serve latenza
 _COMPLEX_CHARS = 400                  # prompt lungo = richiesta articolata
 _LONG_HISTORY_CHARS = 18000           # contesto ampio = lavoro in corso
 _COMPLEX_HINTS = (
@@ -497,18 +516,20 @@ def _active_categories(user_input: str, features: dict, primary=None) -> list:
 def _profile_bonus(model: str, features: dict, categoria: str) -> float:
     """Modulatore operativo (scala score 0-10), volutamente piccolo rispetto ai benchmark."""
     bonus = 0.0
-    is_0731 = model == "deepseek/deepseek-v4-flash-0731"
-    # L'ID canonico porta il suffisso di release (-1017): accettiamo sia la
-    # forma con suffisso sia quella nuda, altrimenti la policy di costo non
-    # si applica al modello realmente in pool.
-    is_ds41 = model in ("deepseek/deepseek-v4.1-flash",
-                        "deepseek/deepseek-v4.1-flash-1017")
+    # 1214 = default economico (in 0.02 / out 0.10). 1017 = riserva di velocita'
+    # (~3x), in 0.04 / out 0.30. Gli ID possono comparire con o senza suffisso
+    # di release: accettiamo entrambe le forme, altrimenti la policy non si
+    # applica al modello realmente in pool.
+    is_1214 = model in ("deepseek/deepseek-v4.1-flash-1214",
+                        "deepseek/deepseek-v4.1-flash")
+    is_1017 = model == "deepseek/deepseek-v4.1-flash-1017"
+    is_0731 = is_1214          # alias storico: il default economico del pool
+    is_ds41 = is_1017          # alias storico: la riserva di velocita'
     code_complex = bool(features.get("code_complex"))
     # Categoria ragionamento: decide SOLO il benchmark reasoning. I modulatori
-    # di policy sotto sono asimmetrici (premiano il 0731 di +0.10) e
-    # falserebbero il confronto: qui il 0731 (8.66), il 4.1-flash (8.67) e lo
-    # specialista glm-5.3-flash (7.76) si misurano sui punteggi reali, e a pari
-    # merito vince chi costa meno per la lunghezza prevista.
+    # di policy sotto sono asimmetrici e falserebbero il confronto: qui il 1214
+    # (9.11), il 1017 (8.91) e lo specialista mistral-5-flash (9.16) si
+    # misurano sui punteggi reali, e a pari merito vince chi costa meno.
     is_reasoning = categoria == "ragionamento"
     if is_reasoning:
         # Resta attivo il solo bonus di continuita': e' neutro rispetto al
@@ -516,14 +537,21 @@ def _profile_bonus(model: str, features: dict, categoria: str) -> float:
         if features["overlap"] >= 0.15 and model == _state.get("previous"):
             bonus += 0.22
         return bonus
-    # Blocco di policy: decide QUALE dei due modelli e' il default. E' dominante
-    # rispetto ai micro-modulatori sotto, che restano come tie-breaker.
-    if is_0731:
-        bonus += _POLICY_0731_CODE_COMPLEX if code_complex else _POLICY_DEFAULT_BONUS
-    elif is_ds41:
-        bonus += _POLICY_41_CODE_COMPLEX if code_complex else _POLICY_41_ON_DEFAULT
+    # Blocco di policy: decide QUALE dei due modelli e' il default nei turni
+    # ORDINARI, dove i benchmark sono vicini ed e' legittimo preferire chi costa
+    # meno a parita' percepita.
+    # Su turno RAPIDO la latenza e' l'unico criterio reale (~3x a favore del
+    # 1017): qui la policy parla solo per velocita', mai per prezzo.
+    # Su codice COMPLESSO la policy tace del tutto: li' i punteggi reali
+    # discriminano gia' con margine sufficiente (coding+affidabilita') e un
+    # premio asimmetrico scritto a mano puo' solo falsare l'esito.
     if features["quick"]:
-        bonus += 0.22 if is_0731 else -0.08
+        bonus += _POLICY_SPEED_BONUS if is_1017 else (-0.08 if is_1214 else 0.0)
+    elif not code_complex:
+        if is_0731:
+            bonus += _POLICY_DEFAULT_BONUS
+        elif is_ds41:
+            bonus += _POLICY_41_ON_DEFAULT
     if features["long"] or features["history_chars"] > _LONG_HISTORY_CHARS:
         bonus += 0.12 if is_0731 else 0.02
     if features.get("tool_phase") == "codice":
@@ -1089,13 +1117,13 @@ def _pool_dinamico() -> list:
 # REGOLA: quando la categoria del turno e' "codice", il risparmio NON puo'
 # eleggere un modello non-codice. Prima di questo filtro il bonus economico
 # (_POLICY_DEFAULT_BONUS e il termine di costo di _score) poteva far vincere
-# glm-5.3-flash o claude-haiku-5.5 su un turno di codice: la convenienza
+# mistral-5-flash o claude-haiku-5.5 su un turno di codice: la convenienza
 # economica scavalcava l'idoneita' tecnica. Il risparmio resta invece attivo
-# DENTRO questo set (0731 economico vs 4.1-flash per il codice complesso),
+# DENTRO questo set (1214 economico vs 1017 veloce per il codice complesso),
 # dove confronta due modelli ugualmente idonei.
 _CODE_MODEL_PREFIXES = (
-    "deepseek/deepseek-v4-flash-0731",
-    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek/deepseek-v4.1-flash-1017",
 )
 
 

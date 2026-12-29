@@ -192,18 +192,21 @@ if not API_KEY:
 telemetry_enabled = True
 
 # Modelli dedicati al routing dinamico intelligente (tutti verificati e operativi)
-MODEL_CONVERSATION = "deepseek/deepseek-v4-flash-0731"
+MODEL_CONVERSATION = "deepseek/deepseek-v4.1-flash-1214"
 MODEL_CODE = "deepseek/deepseek-v4.1-flash-1017"
 # Modello dedicato al ragionamento (terzo slot del pool dinamico).
-MODEL_REASONING = "z-ai/glm-5.3-flash"
+MODEL_REASONING = "mistralai/mistral-5-flash"
 
 MODELS = {
-    "deepseek": "deepseek/deepseek-v4-flash-0731",
-    "1": "deepseek/deepseek-v4-flash-0731",
-    "deepseek-flash": "deepseek/deepseek-v4-flash-0731",
-    "deepseek-v4.1": "deepseek/deepseek-v4.1-flash-1017",
-    "v4.1": "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek": "deepseek/deepseek-v4.1-flash-1214",
+    "1": "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek-flash": "deepseek/deepseek-v4.1-flash-1214",
+    "1214": "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek-v4.1": "deepseek/deepseek-v4.1-flash-1214",
+    "v4.1": "deepseek/deepseek-v4.1-flash-1214",
     "1017": "deepseek/deepseek-v4.1-flash-1017",
+    "fast": "deepseek/deepseek-v4.1-flash-1017",
+    "veloce": "deepseek/deepseek-v4.1-flash-1017",
     "sol": "openai/gpt-5.6-sol",
     "5.6": "openai/gpt-5.6-sol",
     "gpt-5.6": "openai/gpt-5.6-sol",
@@ -213,28 +216,32 @@ MODELS = {
     "glm": "z-ai/glm-5.3-flash",
     "glm5.3": "z-ai/glm-5.3-flash",
     "glm5.3-flash": "z-ai/glm-5.3-flash",
+    "mistral": "mistralai/mistral-5-flash",
+    "mistral5": "mistralai/mistral-5-flash",
+    "mistral-5-flash": "mistralai/mistral-5-flash",
     "qwen3.8": "qwen/qwen3.8-flash",
     "qwen3.8-flash": "qwen/qwen3.8-flash",
     "auto": "auto"
 }
 
 # Full IDs verificati su OpenRouter (ammessi oltre ai valori di MODELS)
-EXTRA_VALID_MODELS = {"deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4.1-flash-1017",
-                      "qwen/qwen3.8-flash", "z-ai/glm-5.3-flash"}
+EXTRA_VALID_MODELS = {"deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1017",
+                      "deepseek/deepseek-v4.1-flash", "qwen/qwen3.8-flash",
+                      "z-ai/glm-5.3-flash", "mistralai/mistral-5-flash"}
 
-# Pool a 2 modelli per codice/conversazione + un modello per il ragionamento.
-# Prezzi verificati sul catalogo OpenRouter il 2026-12-07 ($/1M in/out):
-#   0731           0.06   / 0.18   (output piu' economico del pool)
-#   v4.1-flash-1017 0.02  / 0.20   (piu' economico su entrambi gli assi)
-#   (la variante senza suffisso, 0.0503 / 0.48, e' stata scartata: costa di piu'
-#    ed e' piu' debole sul codice, 9.02 vs 9.60)
-#   glm-5.3-flash  0.0356 / 0.0815 (piu' economico su ENTRAMBI gli assi)
-# gpt-6-luna rimosso: reasoning 8.18 e affidabilita' 5.59, il piu' basso del
-# pool su entrambi gli assi.
+# Pool a 3 modelli (release LiveBench 2026-12-16, prezzi OpenRouter reali).
+# 1214 = default: in 0.02 / out 0.10 $/M, coding 6.73, reasoning 9.11,
+# affidabilita' 7.93. Domina il 1017 su tutti e tre gli assi ED e' piu'
+# economico, quindi e' il default per codice e conversazione.
+# 1017 = riserva di VELOCITA' (~3x il 1214): in 0.04 / out 0.30, coding 6.41,
+# reasoning 8.91. Entra solo quando la latenza conta piu' della qualita'.
+# mistral-5-flash = specialista ragionamento: in 0.084 / out 0.24, reasoning
+# 9.16 (il migliore del pool), coding 6.63, affidabilita' 7.98. Sostituisce
+# glm-5.3-flash, che perdeva su tutti e tre gli assi a costo quasi identico.
 DYNAMIC_MODELS_POOL = [
-    "deepseek/deepseek-v4-flash-0731",
+    "deepseek/deepseek-v4.1-flash-1214",
     "deepseek/deepseek-v4.1-flash-1017",
-    "z-ai/glm-5.3-flash",
+    "mistralai/mistral-5-flash",
 ]
 
 current_model = "auto"
@@ -681,10 +688,16 @@ def _log_guard_trigger(model, field, reasons):
         pass
 
 
-def call_with_dynamic_fallback(messages, tools_schema=None, primary_model=None):
+def call_with_dynamic_fallback(messages, tools_schema=None, primary_model=None,
+                               show_reasoning=False):
     """
     Esegue la chiamata partendo dal modello target; il reasoning_effort e'
     scelto dalla categoria del turno (vedi _effort_for), non piu' fisso HIGH.
+
+    ``show_reasoning``: se True il ragionamento del modello viene stampato in
+    chiaro invece di essere solo rimosso dal content. Serve ai contesti dove
+    l'utente deve VEDERE cosa sta pensando l'agente (finestra del riparatore),
+    come gia' accade nella CLI principale.
     """
     if not primary_model:
         primary_model = MODEL_CONVERSATION
@@ -739,6 +752,19 @@ def call_with_dynamic_fallback(messages, tools_schema=None, primary_model=None):
                 kwargs.update(extra_params)
                 if tools_schema:
                     kwargs["tools"] = tools_schema
+                # Routing provider: ordina gli endpoint OpenRouter per
+                # costo/velocita'/uptime invece di lasciare la scelta al
+                # gateway. allow_fallbacks resta attivo: se il preferito e'
+                # giu' o lento si passa al successivo senza far fallire nulla.
+                _prov_prefs = None
+                try:
+                    from utils.provider_routing import provider_preferences
+                    _prov_prefs = provider_preferences(attempt_model)
+                except Exception as _pr_err:
+                    log_error("provider_preferences", _pr_err)
+                if _prov_prefs:
+                    kwargs["extra_body"] = {"provider": _prov_prefs}
+                _t0 = time.time()
                 try:
                     response = _with_retry(
                         lambda: _rate_limited_call(**kwargs),
@@ -755,9 +781,21 @@ def call_with_dynamic_fallback(messages, tools_schema=None, primary_model=None):
                         kwargs.pop("top_p", None)
                         kwargs.pop("frequency_penalty", None)
                         kwargs.pop("presence_penalty", None)
+                        _t0 = time.time()
                         response = _rate_limited_call(**kwargs)
                     else:
                         raise
+
+            # Telemetria provider: latenza reale per (modello, provider) usata
+            # come segnale di velocita' al giro successivo.
+            try:
+                from utils.provider_routing import provider_of, record_call
+                _served_by = provider_of(response)
+                if _served_by:
+                    record_call(attempt_model, _served_by,
+                                (time.time() - _t0) * 1000.0, ok=True)
+            except Exception as _pr_rec:
+                log_error("provider_record", _pr_rec)
 
             # Guardia anti-degenerazione: sanifica il contenuto prima di
             # restituirlo, cosi' i loop ripetitivi non raggiungono mai l'utente.
@@ -778,6 +816,16 @@ def call_with_dynamic_fallback(messages, tools_schema=None, primary_model=None):
                         _clean, _stripped = _strip_inline_reasoning(_clean)
                         if _stripped:
                             _reasons.append("reasoning inline rimosso")
+                            # [FIX REASONING-VISIBLE] Il blocco rimosso non va
+                            # perso: se il chiamante ha chiesto di vederlo lo si
+                            # mostra in chiaro (stile CLI principale) invece di
+                            # lasciare solo l'avviso "reasoning inline rimosso".
+                            if show_reasoning:
+                                try:
+                                    console.print("[dim][ragionamento][/dim]")
+                                    console.print(_orig.strip()[:4000], style="dim", markup=False)
+                                except Exception:
+                                    pass
                     if _clean != _orig:
                         setattr(_msg, _field, _clean)
                         _log_guard_trigger(attempt_model, _field, _reasons)
@@ -956,6 +1004,16 @@ def repair_watchdog():
                         # automatico ha gia' fallito N volte su questo file,
                         # l'evento viene chiuso come "skipped" invece di
                         # rilanciare un altro tentativo (che riaprirebbe il loop).
+                        # [FIX TEST-TARGET] Un errore nato nella suite di test e'
+                        # un crash SIMULATO: ripararlo apre una console su codice
+                        # sano e ritenta fino all'esaurimento dei round. L'evento
+                        # viene chiuso come "skipped" senza avviare il riparatore.
+                        try:
+                            if bus.is_test_target(target_path):
+                                bus.close_event(event.get("id"), status="skipped")
+                                continue
+                        except Exception:
+                            pass
                         fails = bus.repair_failures(target_path)
                         if fails >= bus.FAIL_THRESHOLD:
                             safe_print("[watchdog] %s: %d repair falliti di recente, evento archiviato (intervento manuale richiesto)."

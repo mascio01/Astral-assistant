@@ -174,9 +174,23 @@ def _llm_diagnose(state: SelfRepairState) -> Optional[dict]:
     try:
         resp, used_model = call_with_dynamic_fallback(
             [{"role": "user", "content": prompt}],
-            primary_model=MODEL_CODE
+            primary_model=MODEL_CODE,
+            show_reasoning=True,
         )
-        text = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+        msg_obj = resp.choices[0].message if resp.choices else None
+        text = ((getattr(msg_obj, "content", None) or "").strip()) if msg_obj else ""
+        # [FIX REASONING-VISIBLE] Il ragionamento del modello viene mostrato in
+        # chiaro nella finestra del riparatore, come fa la CLI principale: prima
+        # restava invisibile e l'unica cosa che l'utente vedeva erano i messaggi
+        # di retry del watchdog.
+        try:
+            reasoning_txt = (getattr(msg_obj, "reasoning_content", None)
+                             or getattr(msg_obj, "reasoning", None) or "")
+            if isinstance(reasoning_txt, str) and reasoning_txt.strip():
+                console.print("[dim][Repair][ragionamento][/dim]")
+                console.print(reasoning_txt.strip()[:4000], style="dim", markup=False)
+        except Exception as exc:
+            log_error("repair_loop/show_reasoning", exc)
         return {"diagnosis": text, "model": used_model}
     except Exception as e:
         log_error("repair_loop/llm_diagnose", e)
@@ -528,6 +542,22 @@ def _run_repair(state: SelfRepairState) -> SelfRepairState:
     """Ciclo diagnosi/patch/test/rollback condiviso dai due entry point."""
     from tools.tools_patch import apply_code_patch, test_python_file
 
+    # [FIX TEST-TARGET] Un errore che nasce nella suite di test e' un crash
+    # SIMULATO dal test stesso: ripararlo significa applicare patch a codice
+    # sano e ritentare fino all'esaurimento dei round. Il caso osservato era
+    # test_audit_fixes.py che solleva RuntimeError apposta per verificare il
+    # crash handler.
+    try:
+        from utils.watchdog_bus import is_test_target as _is_test_target
+        if _is_test_target(state.file_path):
+            state.status = "skipped"
+            state.last_error += ("\nerrori della suite di test: nessuna riparazione automatica")
+            _record_repair_event(state, {"attempt": 0, "phase": "guard",
+                                         "status": "skipped", "reason": "test_target"})
+            return state
+    except Exception as exc:
+        log_error("repair_loop/test_target_guard", exc)
+
     if not _is_allowed_target(state.file_path):
         state.status = "aborted"
         state.last_error = "Target del traceback fuori dal progetto Astral o non Python"
@@ -586,8 +616,27 @@ def _run_repair(state: SelfRepairState) -> SelfRepairState:
     return state
 
 
-_HOLD_MAX_ROUNDS = 5
-_HOLD_RETRY_DELAY_S = 20
+# [FIX HOLD-NOLIMIT] Il numero di round non e' piu' un tetto rigido: un
+# repair lungo deve poter finire il suo lavoro invece di essere troncato a
+# cinque giri con venti secondi di attesa tra l'uno e l'altro (era la causa
+# dei messaggi "nuovo tentativo tra 20s (2/5)"). Il valore resta solo come
+# default prudente ed e' sovrascrivibile da ASTRAL_REPAIR_MAX_ROUNDS.
+def _hold_max_rounds():
+    try:
+        return max(1, int(os.environ.get("ASTRAL_REPAIR_MAX_ROUNDS", "20")))
+    except Exception:
+        return 20
+
+
+def _hold_retry_delay():
+    try:
+        return max(0.0, float(os.environ.get("ASTRAL_REPAIR_RETRY_DELAY", "5")))
+    except Exception:
+        return 5.0
+
+
+_HOLD_MAX_ROUNDS = 20
+_HOLD_RETRY_DELAY_S = 5
 
 
 def _say(message):
@@ -629,21 +678,43 @@ def _run_with_hold(event):
 
     La finestra del watchdog resta aperta tra un tentativo e l'altro invece di
     chiudersi al primo fallimento silenzioso.
+
+    [FIX HOLD-NOLIMIT] Due cambiamenti rispetto alla versione a round fissi:
+      * il numero di round e' ampio e configurabile (ASTRAL_REPAIR_MAX_ROUNDS),
+        cosi' un repair lungo non viene troncato mentre sta lavorando;
+      * si interrompe PRIMA se due round consecutivi non producono alcun
+        progresso (stesso esito, nessuna patch applicata): continuare sarebbe
+        solo rumore nella finestra.
     """
     hold = "--hold" in sys.argv
-    rounds = _HOLD_MAX_ROUNDS if hold else 1
+    rounds = _hold_max_rounds() if hold else 1
+    delay = _hold_retry_delay()
     state = None
+    prev_signature = None
     for i in range(rounds):
         state = repair_event(event) if event is not None else repair_from_log()
         if state.status == "success" or not hold:
             return state
+        # Firma del progresso: se identica al round precedente il ciclo sta
+        # girando a vuoto sullo stesso errore senza applicare nulla.
+        signature = (state.status, state.error_type,
+                     len(state.patches_applied), len(state.test_results))
+        stalled = prev_signature is not None and signature == prev_signature \
+            and not any(_result_ok(p) for p in state.patches_applied)
+        prev_signature = signature
+        if stalled:
+            _say("[yellow]Nessun progresso su %s (%s): interrompo i tentativi "
+                 "automatici dopo %d round.[/yellow]" % (
+                     os.path.basename(state.file_path or "?"),
+                     state.error_type or "?", i + 1))
+            break
         if i + 1 < rounds:
             _say("[yellow]Errore non ancora risolto su %s (%s): nuovo tentativo "
-                 "tra %ds (%d/%d).[/yellow]" % (
+                 "tra %gs (%d/%d).[/yellow]" % (
                      os.path.basename(state.file_path or "?"),
-                     state.error_type or "?", _HOLD_RETRY_DELAY_S,
+                     state.error_type or "?", delay,
                      i + 2, rounds))
-            time.sleep(_HOLD_RETRY_DELAY_S)
+            time.sleep(delay)
     return state
 
 
@@ -662,6 +733,7 @@ def _hold_finish(state):
         _say("[yellow]L'errore non e' stato risolto automaticamente dopo %d tentativi.[/yellow]"
              % getattr(state, "attempts", 0))
         wait_s = 60
+
     try:
         from ui import sys_notify as _sys_notify
 

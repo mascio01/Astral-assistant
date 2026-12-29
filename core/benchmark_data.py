@@ -220,9 +220,17 @@ def _last_release():
             rel = best[-1]
         # LiveBench 2.0: array di label compatte ("20261014"). Vince la piu'
         # recente tra le due generazioni.
-        compact = re.findall(r'\["(20\d{6})"(?:,"20\d{6}")*\]', body)
+        # NB: il gruppo cattura l'INTERO array, non il primo elemento: con
+        # `\["(20\d{6})"(?:,...)*\]` findall restituiva solo la prima data e la
+        # release restava congelata alla prima voce (bug: 2026-10-14 invece di
+        # 2026-12-16). Si prende esplicitamente l'ultima label dell'array.
+        compact = re.findall(r'\[("(?:20\d{6}")(?:,"20\d{6}")*)\]', body)
         for c in compact:
-            iso = "%s-%s-%s" % (c[:4], c[4:6], c[6:])
+            labels = re.findall(r'20\d{6}', c)
+            if not labels:
+                continue
+            last = labels[-1]
+            iso = "%s-%s-%s" % (last[:4], last[4:6], last[6:])
             if rel is None or iso > rel:
                 rel = iso
     with _lock:
@@ -622,25 +630,29 @@ def _build_models() -> dict:
 # ------------------------------------------------------------------ Public --
 # Pool CANONICO (specchio di llm_core.DYNAMIC_MODELS_POOL). Il routing NON si
 # allarga mai oltre questi modelli: qualunque selezione per gruppo cade solo qui.
-# 2 modelli per policy di costo: 0731 e' il default (input 0.06/M), 4.1-flash
-# entra solo su codice complesso (input 0.0503/M). Il terzo modello serve solo il
-# ragionamento. gpt-6-luna rimosso: reasoning 8.18 e affidabilita' 5.59, il
-# piu' basso del pool su entrambi gli assi. glm-5.3-flash
-# (0.0356/0.0815 $/M, contesto 1M) e' il piu' economico del pool su entrambi
-# gli assi; ha punteggi LiveBench reali (release 2026-10-14): codice 8.06,
-# conversazione 7.38, reasoning 7.76.
+# Release LiveBench 2026-12-16, prezzi OpenRouter reali:
+#   1214 = default. in 0.02 / out 0.10 $/M, coding 6.73, reasoning 9.11,
+#          affidabilita' 7.93. Domina il 1017 su tutti e tre gli assi ed e'
+#          piu' economico.
+#   1017 = riserva di VELOCITA' (~3x il 1214). in 0.04 / out 0.30, coding
+#          6.41, reasoning 8.91.
+#   mistral-5-flash = specialista ragionamento. in 0.084 / out 0.24,
+#          reasoning 9.16 (migliore del pool), coding 6.63, aff. 7.98.
+#   haiku-5.5 = fallback di qualita'.
+# Il 0731 e' stato rimosso: non compare piu' nella tabella LiveBench
+# 2026-12-16 e i suoi punteggi erano ereditati per famiglia.
 POOL_CANONICO = [
-    "deepseek/deepseek-v4-flash-0731",
+    "deepseek/deepseek-v4.1-flash-1214",
     "deepseek/deepseek-v4.1-flash-1017",
-    "z-ai/glm-5.3-flash",
+    "mistralai/mistral-5-flash",
     "anthropic/claude-haiku-5.5",
 ]
 
 # Modelli ammessi SOLO nel gruppo ragionamento. Sono esclusi da codice e
-# conversazione per non alterare la policy di costo (il 0731 resta il default
+# conversazione per non alterare la policy di costo (il 1214 resta il default
 # economico dove non serve ragionamento forte).
 POOL_REASONING_ONLY = {
-    "z-ai/glm-5.3-flash",
+    "mistralai/mistral-5-flash",
 }
 
 

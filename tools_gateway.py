@@ -591,6 +591,7 @@ def _build_schemas():
                   timeout=300.0, read_only=True)
 
     _register_knowmap()
+    _register_provider_routing()
     _register_peer_bridge()
     _register_verdict()
     _register_ecc_skills()
@@ -1060,6 +1061,62 @@ def _register_knowmap():
                       "max_results": {"type": "integer", "minimum": 1, "maximum": 5}
                   }, "required": ["topic"]}}},
               _h_knowmap, timeout=5.0, read_only=True)
+
+
+def _h_provider_routing(args):
+    """Classifica gli endpoint OpenRouter di un modello e permette di
+    regolarne i pesi (costo/velocita'/uptime/quantizzazione)."""
+    from utils import provider_routing as _pr
+    action = str((args or {}).get("action") or "rank").strip().lower()
+    slug = str((args or {}).get("model") or "").strip()
+    if action == "rank":
+        if not slug:
+            from llm_core import MODEL_CONVERSATION
+            slug = MODEL_CONVERSATION
+        ranked = _pr.rank_providers(slug)
+        return {"model": slug, "providers": ranked,
+                "preferences": _pr.provider_preferences(slug)}
+    if action == "set":
+        from core.memory_store import set_config
+        allowed = {"enabled": "provider_routing_enabled",
+                   "w_cost": "provider_w_cost", "w_speed": "provider_w_speed",
+                   "w_quant": "provider_w_quant",
+                   "min_uptime": "provider_min_uptime",
+                   "cost_curve": "provider_cost_curve",
+                   "uptime_weight": "provider_uptime_weight",
+                   "order_limit": "provider_order_limit",
+                   "max_price_mult": "provider_max_price_mult",
+                   "cache_ttl_h": "provider_cache_ttl_h"}
+        key = str((args or {}).get("key") or "").strip().lower()
+        if key not in allowed:
+            return {"error": "chiave non ammessa", "ammesse": sorted(allowed)}
+        value = (args or {}).get("value")
+        if value is None:
+            return {"error": "Serve 'value'"}
+        set_config(allowed[key], value)
+        return {"ok": True, "key": allowed[key], "value": str(value)}
+    return {"error": f"azione sconosciuta: {action}"}
+
+
+def _register_provider_routing():
+    _register("provider_routing", "llm",
+              "Classifica gli endpoint OpenRouter di un modello per costo/velocita'/uptime e ne regola i pesi.",
+              {"type": "function", "function": {
+                  "name": "provider_routing",
+                  "description": ("Mostra o configura il routing provider OpenRouter: quali endpoint "
+                                  "(Wafer, DeepInfra, Fireworks...) vengono preferiti per un modello, "
+                                  "con score basato su costo, latenza misurata, uptime e quantizzazione. "
+                                  "action='rank' elenca la classifica; action='set' cambia un peso "
+                                  "(key: enabled, w_cost, w_speed, w_uptime, w_quant, order_limit, "
+                                  "max_price_mult, cache_ttl_h)."),
+                  "parameters": {"type": "object", "properties": {
+                      "action": {"type": "string", "enum": ["rank", "set"],
+                                 "description": "rank (default) o set"},
+                      "model": {"type": "string", "description": "Slug del modello (default: modello conversazione)"},
+                      "key": {"type": "string", "description": "Solo per action=set: chiave da modificare"},
+                      "value": {"type": "string", "description": "Solo per action=set: nuovo valore"}
+                  }, "required": ["action"]}}},
+              _h_provider_routing, timeout=20.0, read_only=False)
 
 
 # --- Verdetto: servizio unico di avvio/attesa (verdict_launcher) ---

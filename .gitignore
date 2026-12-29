@@ -37,6 +37,7 @@ whisper_bin/**/*.bin
 # Cache benchmark (routing dati reali)
 .lb_*
 .or_models_cache.json
+.provider_cache.json
 .lb_sync_state.json
 
 # Stato runtime / telemetria / dati personali (non versionare)
@@ -225,3 +226,15 @@ checkpoint_ssm4.md
 ASTRAL_PROBE_C.txt
 probe_c.py
 reminders/
+
+# Script e artefatti locali di photo-chairs (percorsi personali + token in chiaro)
+tools_photo_chairs.py
+tools/foto_serve.py
+tools/foto_pull.ps1
+tools/.foto_token
+.photo_chairs*.json
+.photo_chairs*.err*
+.photo_chairs*.log*
+
+# Brief di sessione locale (stato di lavoro, non documentazione)
+.session_brief.md
