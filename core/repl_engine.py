@@ -252,7 +252,8 @@ def run_repl():
                     f"[bold]STRUMENTI[/]\n"
                     f"  [bold cyan]/scrape[/] <url>  [dim]--refresh --json --no-cache --no-robots[/]\n"
                     f"  [bold cyan]/execlog[/] [n]   log esecuzioni tool\n"
-                    f"  [bold cyan]/usage[/] [g]     costi [dim]--csv | prices[/]  |  [bold cyan]/model[/] <nome>\n\n"
+                    f"  [bold cyan]/usage[/] [g]     costi [dim]--csv | prices[/]  |  [bold cyan]/model[/] <nome>\n"
+                    f"  [bold cyan]/provider[/] [dim][modello|on|off|set <peso> <val>][/]  routing endpoint\n\n"
                     f"[bold]AGENTI[/]\n"
                     f"  [bold cyan]/peer[/]        stato canale relay  |  [bold cyan]/peer-on[/] [dim][peer][/]  |  [bold cyan]/peer-off[/]\n"
                     f"  [bold cyan]/verdict[/] [lite] <quesito>   giudici anonimi\n"
@@ -721,6 +722,60 @@ def run_repl():
                 except Exception as _e_u:
                     log_error("astral/usage", _e_u)
                     console.print(ui_error(f"[!] /usage error: {_e_u}"))
+                continue
+
+            if lower_input.startswith('/provider'):
+                # Routing provider OpenRouter: classifica endpoint per
+                # costo/velocita'/uptime e regolazione dei pesi.
+                try:
+                    from utils import provider_routing as _pr
+                    _parts = lower_input.split()
+                    _slug = get_current_model()
+                    if len(_parts) > 1 and _parts[1] not in ('set', 'on', 'off'):
+                        _slug = _parts[1]
+                    if len(_parts) > 1 and _parts[1] in ('on', 'off'):
+                        from core.memory_store import set_config
+                        set_config("provider_routing_enabled",
+                                   "1" if _parts[1] == 'on' else "0")
+                        console.print(f"[dim][*] Routing provider: {_parts[1]}[/dim]")
+                        continue
+                    if len(_parts) > 2 and _parts[1] == 'set':
+                        from core.memory_store import set_config
+                        # Mappa dei nomi brevi -> chiavi di config reali.
+                        _keys = {"cost": "provider_w_cost",
+                                 "speed": "provider_w_speed",
+                                 "quant": "provider_w_quant",
+                                 "min_uptime": "provider_min_uptime",
+                                 "cost_curve": "provider_cost_curve",
+                                 "uptime_weight": "provider_uptime_weight",
+                                 "order_limit": "provider_order_limit",
+                                 "max_price_mult": "provider_max_price_mult"}
+                        _k = _keys.get(_parts[2])
+                        if not _k:
+                            console.print(f"[dim][!] chiave ignota: {_parts[2]} | "
+                                          f"ammesse: {', '.join(sorted(_keys))}[/dim]")
+                            continue
+                        if len(_parts) < 4:
+                            console.print(f"[dim][!] serve un valore: /provider set {_parts[2]} <valore>[/dim]")
+                            continue
+                        set_config(_k, _parts[3])
+                        console.print(f"[dim][*] {_k} = {_parts[3]}[/dim]")
+                        continue
+                    _ranked = _pr.rank_providers(_slug)
+                    if not _ranked:
+                        console.print(f"[dim][!] Nessun endpoint noto per {_slug}[/dim]")
+                    else:
+                        _t = Table(title=f"Provider \u00b7 {_slug}")
+                        for _c in ("#", "Provider", "Score", "Prezzo", "Quant", "Uptime"):
+                            _t.add_column(_c, justify="left" if _c == "Provider" else "right")
+                        for _i, _r in enumerate(_ranked[:10], 1):
+                            _t.add_row(str(_i), _r["provider"], f"{_r['score']:.3f}",
+                                       f"{_r['price']:.2g}", str(_r["quantization"]),
+                                       f"{_r.get('uptime', '-')}%")
+                        console.print(_t)
+                        console.print(f"[dim]ordine inviato: {_pr.provider_preferences(_slug)}[/dim]")
+                except Exception as _pr_e:
+                    console.print(ui_error(f"[!] provider_routing: {_pr_e}"))
                 continue
 
             if lower_input.startswith('/model '):
@@ -1198,6 +1253,61 @@ def run_repl():
                     "La fase strumenti e' terminata, ma non e' stato possibile generare "
                     f"il riepilogo finale: {tool_followup_error}"
                 )
+            if not final_text and tool_results_for_learning:
+                # [FIX-NO-TEXT] Il modello ha chiuso il turno dopo aver eseguito
+                # tool ma senza produrre testo (caso frequente: ultimo round con
+                # sole tool-call, o risposta vuota dal provider). Invece di
+                # mostrare "Nessuna risposta testuale", forzo UN passaggio di
+                # sola sintesi SENZA tool: il modello vede i risultati gia'
+                # raccolti e deve solo riassumerli in linguaggio naturale.
+                try:
+                    _synth_msgs = list(messages) + [{
+                        "role": "user",
+                        "content": (
+                            "[SINTESI OBBLIGATORIA] Hai eseguito gli strumenti qui sopra "
+                            "ma non hai scritto alcuna risposta per l'utente. Scrivi ORA "
+                            "un riepilogo testuale, in italiano, dei risultati ottenuti: "
+                            "cosa hai fatto, cosa hai trovato, eventuali problemi o "
+                            "passi successivi. Non chiamare altri strumenti."
+                        ),
+                    }]
+                    _synth_resp, _synth_model = call_with_dynamic_fallback(
+                        _synth_msgs,
+                        tools_schema=None,
+                        primary_model=active_model,
+                    )
+                    record_usage(_synth_model, getattr(_synth_resp, "usage", None))
+                    _synth_msg = _synth_resp.choices[0].message
+                    final_text = (_synth_msg.content or "").strip()
+                except Exception as _synth_err:
+                    console.print(f"[dim]Sintesi automatica non riuscita: {_synth_err}[/dim]")
+
+            if not final_text and tool_results_for_learning:
+                # Rete di sicurezza finale: se anche la sintesi fallisce, almeno
+                # elenco in modo leggibile i risultati dei tool invece di un
+                # messaggio inutile che invita a ripetere la richiesta.
+                try:
+                    _lines = []
+                    for _r in tool_results_for_learning[-5:]:
+                        if isinstance(_r, dict):
+                            _txt = _r.get("stdout") or _r.get("output") or _r.get("error")
+                            if not _txt:
+                                _txt = str(_r)
+                        else:
+                            _txt = str(_r)
+                        _txt = str(_txt).strip()
+                        if len(_txt) > 600:
+                            _txt = _txt[:600] + " [...]"
+                        if _txt:
+                            _lines.append(_txt)
+                    if _lines:
+                        final_text = (
+                            "Il modello non ha prodotto un riepilogo, ma gli strumenti "
+                            "hanno restituito questi risultati:\n\n" + "\n\n---\n\n".join(_lines)
+                        )
+                except Exception:
+                    pass
+
             if final_text:
                 console.print(Markdown(final_text))
                 messages.append({"role": "assistant", "content": final_text})

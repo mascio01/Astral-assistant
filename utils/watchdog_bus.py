@@ -112,6 +112,31 @@ def target_from_traceback(error_text, base=None):
 
 # --- eventi ---------------------------------------------------------------
 
+# [FIX TEST-TARGET] Gli errori che nascono dentro la suite di test sono
+# INTENZIONALI (crash simulati per verificare l'exception handler). Ripararli
+# apre una console su codice sano e ritenta fino a esaurimento dei round:
+# era esattamente il caso "Errore non ancora risolto su test_audit_fixes.py".
+_TEST_TARGET_RE = re.compile(
+    r"(?:^|/)tests?/|(?:^|/)test_[^/]*\.py$|(?:^|/)conftest\.py$",
+    re.IGNORECASE,
+)
+
+
+def is_test_target(path):
+    """True se ``path`` appartiene alla suite di test del progetto.
+
+    Serve al watchdog e al riparatore per NON trattare come guasto reale un
+    errore sollevato apposta da un test.
+    """
+    try:
+        p = str(path or "")
+        if not p:
+            return False
+        return bool(_TEST_TARGET_RE.search(p.replace("\\", "/")))
+    except Exception:
+        return False
+
+
 def publish_event(error_text, error_type="unknown", context="", target_file="",
                   pid=None, slot=None):
     """Pubblica un errore sul bus. Ritorna l'evento (o None se vuoto/fallito)."""
@@ -122,6 +147,12 @@ def publish_event(error_text, error_type="unknown", context="", target_file="",
     pid = pid or os.getpid()
     if not target_file:
         target_file = target_from_traceback(text)
+    # [FIX TEST-TARGET] Un errore che nasce nella suite di test non entra mai
+    # nel bus: e' un crash simulato, non un guasto. Senza questo filtro il
+    # watchdog apriva una console di riparazione su test_audit_fixes.py e la
+    # ritentava per tutti i round ("Errore non ancora risolto ... 2/5, 3/5...").
+    if is_test_target(target_file):
+        return None
     digest = hashlib.sha256(
         (str(error_type) + "|" + text[:2000]).encode("utf-8", "replace")
     ).hexdigest()[:16]
