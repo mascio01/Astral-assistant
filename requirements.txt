@@ -11,4 +11,8 @@ httpx
 trafilatura
 curl_cffi
 
+# Test (suite reale: tests/test_*.py). Usato da tools/task_tracker.py,
+# che preferisce pytest e ricade su esecuzione diretta se assente.
+pytest
+
 # [RIMOSSO] Voce/STT disattivata: numpy e sounddevice non sono piu' richiesti.
